@@ -72,6 +72,9 @@ function handleTagPointerUp(event) {
   window.setTimeout(() => {
     tagPointerDrag.suppressClick = false;
   }, 0);
+  if (tagPointerDrag.frame || event.clientX !== tagPointerDrag.pointerX || event.clientY !== tagPointerDrag.pointerY) {
+    positionDraggedTag(event.clientX, event.clientY);
+  }
   finishTagPointerDrag(true);
 }
 
@@ -131,7 +134,8 @@ function startTagPointerDrag() {
   ghost.style.height = `${rect.height}px`;
   // Outside .category-row the proportional geometry needs the tile size explicitly.
   ghost.style.setProperty("--tile-size", `${rect.width}px`);
-  // Position via `translate` (applied before `scale`) so the lift scale never shifts the ghost off the pointer.
+  // Keep the visual center fixed through the lift animation.
+  ghost.style.transformOrigin = "center";
   ghost.style.transform = "none";
   ghost.style.translate = `${rect.left}px ${rect.top}px`;
   document.body.appendChild(ghost);
@@ -141,21 +145,40 @@ function startTagPointerDrag() {
     ghost,
     offsetX: tagPointerDrag.startX - rect.left,
     offsetY: tagPointerDrag.startY - rect.top,
+    halfWidth: rect.width / 2,
+    halfHeight: rect.height / 2,
     originParent: card.parentElement,
     originNext: card.nextElementSibling,
     originCategoryId: card.dataset.categoryId,
+    deferred: appState.categories.reduce((sum, category) => sum + category.links.length, 0) >= 50,
+    dropTarget: null,
     lastTargetCard: null,
     scrollParent: getScrollParent(tagBoard),
   });
-  ghost.style.transformOrigin = `${tagPointerDrag.offsetX}px ${tagPointerDrag.offsetY}px`;
   card.classList.add("is-drag-placeholder");
   tagBoard.classList.add("is-tag-pointer-dragging");
   document.body.classList.add("is-tag-dragging");
+  if (tagPointerDrag.deferred) {
+    tagPointerDrag.originIndex = Array.prototype.indexOf.call(card.parentElement.children, card);
+    tagPointerDrag.previewCards = new Map();
+    tagPointerDrag.slots = collectDragSlots();
+    window.addEventListener("resize", invalidateDragSlots);
+  }
   window.requestAnimationFrame(() => ghost.classList.add("is-lifted"));
   if (tagPointerDrag.pointerType !== "mouse") {
     navigator.vibrate?.(8);
   }
   scheduleTagDragFrame();
+}
+
+function positionDraggedTag(pointerX, pointerY) {
+  const { ghost, offsetX, offsetY, halfWidth, halfHeight } = tagPointerDrag;
+  const left = pointerX - offsetX;
+  const top = pointerY - offsetY;
+  const centerY = top + halfHeight;
+  updateTagDragPlaceholder(left + halfWidth, centerY);
+  ghost.style.translate = `${left}px ${top}px`;
+  return centerY;
 }
 
 function scheduleTagDragFrame() {
@@ -167,10 +190,8 @@ function scheduleTagDragFrame() {
     if (!tagPointerDrag.active) {
       return;
     }
-    const { ghost, pointerX, pointerY, offsetX, offsetY } = tagPointerDrag;
-    ghost.style.translate = `${pointerX - offsetX}px ${pointerY - offsetY}px`;
-    updateTagDragPlaceholder(pointerX, pointerY);
-    if (autoScrollDuringTagDrag(pointerY)) {
+    const centerY = positionDraggedTag(tagPointerDrag.pointerX, tagPointerDrag.pointerY);
+    if (autoScrollDuringTagDrag(centerY)) {
       scheduleTagDragFrame();
     }
   });
@@ -178,6 +199,10 @@ function scheduleTagDragFrame() {
 
 function updateTagDragPlaceholder(pointerX, pointerY) {
   const placeholder = tagPointerDrag.card;
+  if (tagPointerDrag.deferred) {
+    previewTagDrop(pointerX, pointerY);
+    return;
+  }
   const hit = document.elementFromPoint(pointerX, pointerY);
   const targetCard = hit?.closest(".tag-card");
 
@@ -200,18 +225,16 @@ function updateTagDragPlaceholder(pointerX, pointerY) {
     let insertBefore = targetCard;
     if (grid === placeholder.parentElement) {
       // Same grid: take the target's slot, like iOS home screen icons.
-      const siblings = Array.from(grid.children);
-      if (siblings.indexOf(placeholder) < siblings.indexOf(targetCard)) {
+      if (placeholder.compareDocumentPosition(targetCard) & Node.DOCUMENT_POSITION_FOLLOWING) {
         insertBefore = targetCard.nextElementSibling;
       }
     } else {
-      const targetRect = targetCard.getBoundingClientRect();
-      if (pointerX > targetRect.left + targetRect.width / 2) {
+      if (pointerX > hitRect.left + hitRect.width / 2) {
         insertBefore = targetCard.nextElementSibling;
       }
     }
     tagPointerDrag.lastTargetCard = targetCard;
-    animateTagReflow(() => grid.insertBefore(placeholder, insertBefore));
+    animateTagReflow(() => grid.insertBefore(placeholder, insertBefore), grid);
     return;
   }
 
@@ -231,90 +254,271 @@ function updateTagDragPlaceholder(pointerX, pointerY) {
     grid.className = "tag-grid";
     links.appendChild(grid);
   }
-  const clipRect = getTagClipRect(grid);
-  const firstHiddenCard = Array.from(grid.children).find(
-    (card) => card !== placeholder && !isRectVisibleIn(card.getBoundingClientRect(), clipRect)
-  );
-  animateTagReflow(() => grid.insertBefore(placeholder, firstHiddenCard || grid.querySelector(".tag-add-card")));
+  const row = grid.closest(".category-row");
+  const firstHiddenCard = row.classList.contains("has-overflow") && !row.classList.contains("is-expanded")
+    ? grid.children[getGridColumnCount(grid) * getCollapsedRowCount(row)]
+    : null;
+  animateTagReflow(() => grid.insertBefore(placeholder, firstHiddenCard || grid.querySelector(".tag-add-card")), grid);
+}
+
+// Hit testing uses the original slots even when the cards are mid-transition.
+function invalidateDragSlots() {
+  tagPointerDrag.slots = null;
+}
+
+function collectDragSlots() {
+  const slots = [];
+  for (const grid of tagBoard.querySelectorAll(".tag-grid")) {
+    const first = grid.firstElementChild;
+    if (!first) continue;
+    const links = grid.closest(".category-links");
+    const bounds = links.getBoundingClientRect();
+    const rect = grid.getBoundingClientRect();
+    const style = getComputedStyle(grid);
+    const columns = getGridColumnCount(grid);
+    const gap = parseFloat(style.columnGap) || 0;
+    const width = parseFloat(style.gridTemplateColumns) || first.offsetWidth;
+    const left = rect.left + (rect.width - columns * width - (columns - 1) * gap) / 2;
+    const row = grid.closest(".category-row");
+    const clipped = row.classList.contains("has-overflow") && !row.classList.contains("is-expanded");
+    slots.push({
+      grid, bounds, columns, left, top: rect.top + window.scrollY, width,
+      pitchX: width + gap, pitchY: width + (parseFloat(style.rowGap) || 0),
+      bottom: bounds.bottom + window.scrollY,
+      limit: clipped ? columns * getCollapsedRowCount(row) : grid.childElementCount,
+      clipped,
+    });
+  }
+  return slots;
+}
+
+function previewTagDrop(x, y) {
+  const drag = tagPointerDrag;
+  if (!drag.slots) {
+    drag.slots = collectDragSlots();
+    drag.dropTarget = null;
+  }
+  const pageY = y + window.scrollY;
+  const slot = drag.slots.find(s => pageY >= s.top && pageY < s.bottom && x >= s.bounds.left && x <= s.bounds.right);
+  if (!slot) return;
+  const { grid, columns, left, top, width, pitchX, pitchY, limit, clipped } = slot;
+  const col = Math.floor((x - left) / pitchX);
+  const line = Math.floor((pageY - top) / pitchY);
+  const index = line * columns + col;
+  const dx = (x - left - col * pitchX) / width;
+  const dy = (pageY - top - line * pitchY) / width;
+  if (dy > 1 || (col >= 0 && col < columns && dx > 1)) return;
+  const cell = col >= 0 && col < columns && index < limit ? grid.children[index] : null;
+  const target = cell?.classList.contains("tag-card") ? cell : null;
+  let before = target;
+  let destination = index;
+  if (target === drag.card) {
+    before = drag.card;
+  } else if (target) {
+    if (Math.min(dx, dy, 1 - dx, 1 - dy) < TAG_SWAP_INSET) {
+      return;
+    }
+    const after = grid === drag.originParent
+      ? drag.card.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING
+      : dx > 0.5 && (!clipped || index < limit - 1);
+    if (after) {
+      before = target.nextElementSibling;
+      if (grid !== drag.originParent) destination++;
+    }
+  } else {
+    if (!cell && grid === drag.originParent) return;
+    before = clipped
+      ? grid.children[limit - 1]
+      : grid.querySelector(".tag-add-card");
+    destination = clipped ? limit - 1 : limit - Number(Boolean(before));
+    if (grid === drag.originParent) destination--;
+  }
+  if (drag.dropTarget?.grid === grid && drag.dropTarget.destination === destination) return;
+  drag.dropTarget = { grid, before, destination };
+  const shifted = new Map();
+  for (const layout of drag.slots) {
+    const source = layout.grid === drag.originParent;
+    const receiving = layout.grid === grid;
+    if (!source && !receiving) continue;
+    const start = source ? drag.originIndex : layout.limit;
+    const end = receiving ? destination : layout.limit;
+    const step = start < end ? -1 : 1;
+    const lower = step < 0 ? start + 1 : end;
+    const upper = step < 0 ? end : start - 1;
+    const count = layout.columns;
+    const children = layout.grid.children;
+    for (let i = lower; i <= upper && i < children.length; i++) {
+      const node = children[i];
+      const columnDelta = ((i + step) % count) - (i % count);
+      const rowDelta = Math.floor((i + step) / count) - Math.floor(i / count);
+      const offset = `${columnDelta * layout.pitchX}px ${rowDelta * layout.pitchY}px`;
+      if (drag.previewCards.get(node) !== offset) {
+        if (rowDelta && columnDelta) {
+          previewRowWrap(node, offset, step);
+        } else {
+          node.classList.add("is-sliding-slot");
+          node.style.translate = offset;
+        }
+      }
+      shifted.set(node, offset);
+    }
+  }
+  for (const [node, offset] of drag.previewCards) {
+    if (shifted.has(node)) continue;
+    if (node.classList.contains("is-wrapping-slot")) {
+      previewRowWrap(node, offset, Math.sign(parseFloat(offset)), true);
+    } else {
+      node.style.translate = "";
+    }
+  }
+  drag.previewCards = shifted;
 }
 
 // FLIP reflow that respects collapsed category rows (which clip overflowing cards):
 // cards visible before and after slide to their new slot, cards entering the visible
 // row pop in, and cards pushed into the clipped area shrink out where they were.
-function animateTagReflow(mutate) {
-  const cards = Array.from(tagBoard.querySelectorAll(".tag-card, .tag-add-card"));
-  const before = new Map(
-    cards.map((card) => {
-      const rect = card.getBoundingClientRect();
-      return [card, { rect, visible: isRectVisibleIn(rect, getTagClipRect(card)) }];
-    })
-  );
-  cards.forEach((card) => {
-    card.getAnimations().forEach((animation) => {
-      if (animation.id === "tag-reflow") {
-        animation.cancel();
-      }
-    });
+const tagReflowAnimations = new WeakMap();
+
+// Equal offsets switch edges while invisible, so no frame crosses the middle of the grid.
+function animateRowWrap(card, fromX, fromY, toX, toY, direction) {
+  const distance = direction * 16;
+  const point = (x, y, opacity, offset) => ({
+    translate: `${x}px ${y}px`, opacity, offset,
   });
+  tagReflowAnimations.get(card)?.cancel();
+  runTagReflowAnimation(card, [
+    point(fromX, fromY, 1, 0),
+    point(fromX + distance, fromY, 0, 0.5),
+    point(toX - distance, toY, 0, 0.5),
+    point(toX, toY, 1, 1),
+  ], 210, "ease-in-out");
+}
+
+function previewRowWrap(card, offset, direction, returning = false) {
+  const [x, y] = offset.split(" ").map(parseFloat);
+  const current = tagReflowAnimations.get(card);
+  card.classList.add("is-wrapping-slot");
+  card.style.translate = returning ? "" : offset;
+  if (current?.playState === "running" && current.id === "slot-wrap") {
+    current.reverse();
+    return;
+  }
+  if (returning) {
+    animateRowWrap(card, x, y, 0, 0, direction);
+  } else {
+    animateRowWrap(card, 0, 0, x, y, direction);
+  }
+  tagReflowAnimations.get(card).id = "slot-wrap";
+}
+
+function animateTagReflow(mutate, destinationGrid) {
+  const sourceGrid = tagPointerDrag.card.parentElement;
+  const grids = sourceGrid === destinationGrid ? [sourceGrid] : [sourceGrid, destinationGrid];
+  const before = measureTagReflow(grids);
+  for (const card of before.keys()) {
+    tagReflowAnimations.get(card)?.cancel();
+  }
   mutate();
-  syncTagRowOverflowDuringDrag();
+  if (grids.length > 1) {
+    syncTagRowOverflowDuringDrag(grids);
+  }
+  const after = measureTagReflow(grids);
 
-  cards.forEach((card) => {
-    if (card === tagPointerDrag.card) {
-      return;
-    }
+  for (const card of new Set([...before.keys(), ...after.keys()])) {
     const first = before.get(card);
-    const last = card.getBoundingClientRect();
-    const lastVisible = isRectVisibleIn(last, getTagClipRect(card));
-    const deltaX = first.rect.left - last.left;
-    const deltaY = first.rect.top - last.top;
-    if (Math.abs(deltaX) < 0.5 && Math.abs(deltaY) < 0.5) {
-      return;
-    }
-
-    if (first.visible && lastVisible) {
+    const last = after.get(card);
+    if (first && last) {
+      const deltaX = first.left - last.left;
+      const deltaY = first.top - last.top;
+      if (Math.abs(deltaX) < 0.5 && Math.abs(deltaY) < 0.5) {
+        continue;
+      }
+      if (Math.abs(deltaY) > last.height / 2 && Math.abs(deltaX) > last.width / 2) {
+        animateRowWrap(card, deltaX, deltaY, 0, 0, Math.sign(deltaX));
+        continue;
+      }
       runTagReflowAnimation(
         card,
         [{ transform: `translate(${deltaX}px, ${deltaY}px)` }, { transform: "translate(0, 0)" }],
         TAG_REFLOW_DURATION_MS,
         TAG_REFLOW_EASING
       );
-    } else if (lastVisible) {
+    } else if (last) {
       runTagReflowAnimation(
         card,
         [{ opacity: 0, transform: "scale(0.6)" }, { opacity: 1, transform: "scale(1)" }],
         TAG_POP_DURATION_MS,
         "cubic-bezier(0.2, 0.9, 0.3, 1.2)"
       );
-    } else if (first.visible) {
-      shrinkOutTagCardCopy(card, first.rect);
+    } else {
+      shrinkOutTagCardCopy(card, first);
     }
-  });
+  }
+}
+
+function measureTagReflow(grids) {
+  const positions = new Map();
+  for (const grid of grids) {
+    const cards = grid.children;
+    if (!cards.length) {
+      continue;
+    }
+    const clip = getTagClipRect(grid);
+    const top = Math.max(0, clip?.top ?? 0);
+    const bottom = Math.min(window.innerHeight, clip?.bottom ?? window.innerHeight);
+    if (bottom <= top) {
+      continue;
+    }
+
+    // Fixed-size tracks let us jump directly to the visible rows, even deep in a large category.
+    const style = window.getComputedStyle(grid);
+    const cardHeight = cards[0].offsetHeight;
+    const pitch = cardHeight + (Number.parseFloat(style.rowGap) || 0);
+    if (pitch <= 0) {
+      continue;
+    }
+    const columns = getGridColumnCount(grid);
+    const gridTop = grid.getBoundingClientRect().top;
+    const start = Math.max(0, Math.floor((top - gridTop) / pitch) - 1) * columns;
+    const row = grid.closest(".category-row");
+    const collapsedLimit = clip && row.classList.contains("has-overflow") && !row.classList.contains("is-expanded")
+      ? columns * getCollapsedRowCount(row)
+      : cards.length;
+    const end = Math.min(cards.length, collapsedLimit, (Math.ceil((bottom - gridTop) / pitch) + 1) * columns);
+    for (let index = start; index < end; index++) {
+      const card = cards[index];
+      if (card === tagPointerDrag.card) {
+        continue;
+      }
+      const rect = card.getBoundingClientRect();
+      if (rect.bottom > 0 && rect.top < window.innerHeight && isRectVisibleIn(rect, clip)) {
+        positions.set(card, rect);
+      }
+    }
+  }
+  return positions;
 }
 
 // Keeps each row's collapsed clipping in step with its live card count while dragging,
 // without touching the saved expanded state (a full render follows the drop).
-function syncTagRowOverflowDuringDrag() {
-  if (homeTagSearchQuery) {
-    return;
-  }
-  tagBoard.querySelectorAll(".category-row").forEach((row) => {
-    const grid = row.querySelector(".tag-grid");
-    if (!grid) {
-      return;
-    }
+function syncTagRowOverflowDuringDrag(grids) {
+  const layouts = grids.map((grid) => {
+    const row = grid.closest(".category-row");
     const columns = getGridColumnCount(grid);
-    const count = grid.querySelectorAll(".tag-card, .tag-add-card").length;
+    const count = grid.childElementCount;
     const hasOverflow = count > columns * getCollapsedRowCount(row);
+    return { row, hasOverflow, rowCount: Math.max(1, Math.ceil(count / columns)) };
+  });
+  layouts.forEach(({ row, hasOverflow, rowCount }) => {
     row.classList.toggle("has-overflow", hasOverflow);
     row.classList.toggle("is-expanded", hasOverflow && expandedCategoryIds.has(row.dataset.categoryId));
-    row.style.setProperty("--category-rows", String(Math.max(1, Math.ceil(count / columns))));
+    row.style.setProperty("--category-rows", String(rowCount));
   });
 }
 
 function runTagReflowAnimation(card, keyframes, duration, easing) {
   const animation = card.animate(keyframes, { duration, easing });
-  animation.id = "tag-reflow";
+  tagReflowAnimations.set(card, animation);
 }
 
 function shrinkOutTagCardCopy(card, rect) {
@@ -401,8 +605,29 @@ function finishTagPointerDrag(commit) {
   tagPointerDrag.active = false;
   tagPointerDrag.settling = true;
 
-  if (!commit && originParent?.isConnected) {
-    animateTagReflow(() => originParent.insertBefore(card, originNext?.parentElement === originParent ? originNext : null));
+  const { deferred, dropTarget } = tagPointerDrag;
+  if (deferred) {
+    const grid = commit && dropTarget?.grid.isConnected ? dropTarget.grid : originParent;
+    const before = dropTarget?.before;
+    const sliding = tagBoard.querySelectorAll(".is-sliding-slot, .is-wrapping-slot");
+    if (card.isConnected && grid?.isConnected) {
+      animateTagReflow(() => {
+        sliding.forEach((node) => {
+          tagReflowAnimations.get(node)?.cancel();
+          node.classList.remove("is-sliding-slot", "is-wrapping-slot");
+          node.style.translate = "";
+        });
+        if (commit && dropTarget && before !== card && (!before || before.parentElement === grid)) {
+          grid.insertBefore(card, before);
+        }
+      }, grid);
+    }
+    tagPointerDrag.previewCards = null;
+  } else if (!commit && originParent?.isConnected) {
+    animateTagReflow(
+      () => originParent.insertBefore(card, originNext?.parentElement === originParent ? originNext : null),
+      originParent
+    );
   }
 
   const targetRect = card.getBoundingClientRect();
@@ -427,9 +652,15 @@ function finishTagPointerDrag(commit) {
       ? moveLinkBefore(originCategoryId, linkId, targetCategoryId, beforeLinkId)
       : null;
     if (!moved) {
+      if (deferred) return;
       // Restore any temporary grids / hidden empty states created while hovering.
       renderTagBoard();
       return;
+    }
+    if (deferred && card.isConnected && !homeTagSearchQuery) {
+      card.dataset.categoryId = targetCategoryId;
+      lastTagBoardRenderKey = getTagBoardRenderKey(moved);
+      if (targetCategoryId !== originCategoryId) queueTagOverflowLayoutUpdate();
     }
     updateState({ categories: moved })
       .then(() => {
@@ -437,12 +668,15 @@ function finishTagPointerDrag(commit) {
       })
       .catch((error) => {
         console.error(error);
+        renderTagBoard();
         showNotice("标签位置保存失败，请重试", "error");
       });
   }, TAG_SETTLE_DURATION_MS);
 }
 
 function detachTagPointerListeners() {
+  window.removeEventListener("resize", invalidateDragSlots);
+  invalidateDragSlots();
   window.removeEventListener("pointermove", handleTagPointerMove);
   window.removeEventListener("pointerup", handleTagPointerUp);
   window.removeEventListener("pointercancel", handleTagPointerCancel);
@@ -461,25 +695,36 @@ function resetTagPointerDrag() {
     holdTimer: 0,
     originParent: null,
     originNext: null,
+    dropTarget: null,
+    deferred: false,
     lastTargetCard: null,
   });
 }
 
 function moveLinkBefore(fromCategoryId, linkId, toCategoryId, beforeLinkId = "") {
-  const nextCategories = structuredClone(appState.categories);
-  const fromCategory = nextCategories.find((item) => item.id === fromCategoryId);
-  const toCategory = nextCategories.find((item) => item.id === toCategoryId);
+  const categories = appState.categories;
+  const fromCategory = categories.find((item) => item.id === fromCategoryId);
+  const toCategory = categories.find((item) => item.id === toCategoryId);
   const fromIndex = fromCategory?.links.findIndex((item) => item.id === linkId) ?? -1;
   if (!toCategory || fromIndex < 0) {
     return null;
   }
 
-  const before = nextCategories.map((category) => category.links.map((link) => link.id).join(",")).join("|");
-  const [moved] = fromCategory.links.splice(fromIndex, 1);
-  const insertIndex = beforeLinkId ? toCategory.links.findIndex((item) => item.id === beforeLinkId) : -1;
-  toCategory.links.splice(insertIndex < 0 ? toCategory.links.length : insertIndex, 0, moved);
-  const after = nextCategories.map((category) => category.links.map((link) => link.id).join(",")).join("|");
-  return before === after ? null : nextCategories;
+  const fromLinks = fromCategory.links.slice();
+  const [moved] = fromLinks.splice(fromIndex, 1);
+  const sameCategory = fromCategory === toCategory;
+  const toLinks = sameCategory ? fromLinks : toCategory.links.slice();
+  const beforeIndex = beforeLinkId ? toLinks.findIndex((item) => item.id === beforeLinkId) : -1;
+  const insertIndex = beforeIndex < 0 ? toLinks.length : beforeIndex;
+  if (sameCategory && fromIndex === insertIndex) {
+    return null;
+  }
+  toLinks.splice(insertIndex, 0, moved);
+  return categories.map((category) => {
+    if (category === toCategory) return { ...category, links: toLinks };
+    if (category === fromCategory) return { ...category, links: fromLinks };
+    return category;
+  });
 }
 
 // ---- Category row drag (whole row lifts and moves vertically; others slide aside) ----

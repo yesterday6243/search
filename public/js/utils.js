@@ -87,26 +87,27 @@ async function fetchJson(url, options) {
   return payload;
 }
 
+const shortTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
+  hour: "2-digit",
+  minute: "2-digit",
+  month: "2-digit",
+  day: "2-digit",
+});
+const preciseTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+
 function formatTime(value) {
-  const date = new Date(value);
-  return new Intl.DateTimeFormat("zh-CN", {
-    hour: "2-digit",
-    minute: "2-digit",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(date);
+  return shortTimeFormatter.format(new Date(value));
 }
 
 function formatPreciseTime(value) {
-  const date = new Date(value);
-  return new Intl.DateTimeFormat("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).format(date);
+  return preciseTimeFormatter.format(new Date(value));
 }
 
 function escapeHtml(value) {

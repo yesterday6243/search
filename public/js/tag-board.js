@@ -9,8 +9,8 @@ function renderTagBoardIfChanged() {
   }
 }
 
-function getTagBoardRenderKey() {
-  return `${homeTagSearchQuery}|${JSON.stringify(appState?.categories || [])}`;
+function getTagBoardRenderKey(categories = appState?.categories || []) {
+  return `${homeTagSearchQuery}|${JSON.stringify(categories)}`;
 }
 
 function renderTagBoard() {
@@ -112,25 +112,6 @@ function renderTagBoard() {
   queueTagLabelFit();
   queueTagViewportFadeUpdate();
   queueIconReadyStateCheck();
-  scheduleHiddenIconPreload();
-}
-
-// Visible tile icons load first (lazy); icons in collapsed rows follow as soon as the browser is idle,
-// so they are already there when a row is expanded.
-let hiddenIconPreloadHandle = 0;
-
-function scheduleHiddenIconPreload() {
-  const run = () => {
-    hiddenIconPreloadHandle = 0;
-    loadLazyIcons(tagBoard);
-  };
-  if (hiddenIconPreloadHandle) {
-    return;
-  }
-  hiddenIconPreloadHandle =
-    typeof window.requestIdleCallback === "function"
-      ? window.requestIdleCallback(run, { timeout: 1500 })
-      : window.setTimeout(run, 800);
 }
 
 function loadLazyIcons(root) {
@@ -141,7 +122,7 @@ function loadLazyIcons(root) {
 
 function queueTagLabelFit() {
   if (tagLabelFitFrame) {
-    window.cancelAnimationFrame(tagLabelFitFrame);
+    return;
   }
   tagLabelFitFrame = window.requestAnimationFrame(() => {
     tagLabelFitFrame = 0;
@@ -151,7 +132,7 @@ function queueTagLabelFit() {
 
 function queueTagOverflowLayoutUpdate() {
   if (tagOverflowLayoutFrame) {
-    window.cancelAnimationFrame(tagOverflowLayoutFrame);
+    return;
   }
   tagOverflowLayoutFrame = window.requestAnimationFrame(() => {
     tagOverflowLayoutFrame = 0;
@@ -204,20 +185,20 @@ function updateCategoryExpandButtonState(buttonNode, hasOverflow, isExpanded) {
 
 function updateTagOverflowLayout() {
   const isFilteringTags = Boolean(homeTagSearchQuery);
-  const rows = tagBoard.querySelectorAll(".category-row");
-  rows.forEach((rowNode) => {
-    if (!(rowNode instanceof HTMLElement)) {
-      return;
-    }
-
+  const layouts = Array.from(tagBoard.querySelectorAll(".category-row"), (rowNode) => {
     const categoryId = rowNode.dataset.categoryId || "";
     const gridNode = rowNode.querySelector(".tag-grid");
     const buttonNode = rowNode.querySelector("[data-toggle-category]");
-    const linkCount = gridNode?.querySelectorAll(".tag-card, .tag-add-card").length || 0;
+    const linkCount = gridNode?.childElementCount || 0;
+    const columns = getGridColumnCount(gridNode);
+    const rowCount = Math.max(1, Math.ceil(linkCount / columns));
+    const hasOverflow = !isFilteringTags && linkCount > columns * getCollapsedRowCount(rowNode);
+    return { rowNode, categoryId, buttonNode, rowCount, hasOverflow };
+  });
 
+  layouts.forEach(({ rowNode, categoryId, buttonNode, rowCount, hasOverflow }) => {
+    rowNode.style.setProperty("--category-rows", String(rowCount));
     if (isFilteringTags) {
-      const filteredRowCount = Math.max(1, Math.ceil(linkCount / getGridColumnCount(gridNode)));
-      rowNode.style.setProperty("--category-rows", String(filteredRowCount));
       rowNode.classList.add("is-expanded");
       rowNode.classList.remove("has-overflow");
       if (buttonNode instanceof HTMLButtonElement) {
@@ -228,12 +209,8 @@ function updateTagOverflowLayout() {
       return;
     }
 
-    const columns = getGridColumnCount(gridNode);
-    const hasOverflow = linkCount > columns * getCollapsedRowCount(rowNode);
-    const rowCount = Math.max(1, Math.ceil(linkCount / columns));
     const isExpanded = hasOverflow && expandedCategoryIds.has(categoryId);
 
-    rowNode.style.setProperty("--category-rows", String(rowCount));
     rowNode.classList.toggle("has-overflow", hasOverflow);
     rowNode.classList.toggle("is-expanded", isExpanded);
 
@@ -472,10 +449,10 @@ function toggleHomeTagSearch() {
   }
 
   const willOpen = !homeTagSearch.classList.contains("is-open");
-  homeTagSearch.classList.toggle("is-open", willOpen);
-  homeTagSearch.setAttribute("aria-hidden", willOpen ? "false" : "true");
-  homeTagSearchButton?.classList.toggle("is-active", willOpen);
   if (willOpen) {
+    homeTagSearch.classList.add("is-open");
+    homeTagSearch.setAttribute("aria-hidden", "false");
+    homeTagSearchButton?.classList.add("is-active");
     homeTagSearchInput.focus();
     return;
   }
@@ -493,11 +470,15 @@ function closeHomeTagSearch() {
   homeTagSearchButton?.classList.remove("is-active");
   homeTagSearchQuery = "";
   homeTagSearchInput.value = "";
-  renderTagBoard();
+  renderTagBoardIfChanged();
 }
 
 function handleHomeTagSearchInput(event) {
-  homeTagSearchQuery = String(event.target?.value || "").trim().toLocaleLowerCase();
+  const query = String(event.target?.value || "").trim().toLocaleLowerCase();
+  if (homeTagSearchQuery === query) {
+    return;
+  }
+  homeTagSearchQuery = query;
   renderTagBoard();
 }
 
@@ -510,7 +491,7 @@ function queueTagViewportFadeUpdate() {
   }
 
   if (tagViewportFadeFrame) {
-    window.cancelAnimationFrame(tagViewportFadeFrame);
+    return;
   }
 
   tagViewportFadeFrame = window.requestAnimationFrame(() => {
@@ -527,19 +508,8 @@ function updateTagViewportFade() {
   const fadeTargets = Array.from(
     tagBoard.querySelectorAll(".tag-card, .category-name, .category-expand-btn, .category-mobile-title")
   );
-  const rows = Array.from(tagBoard.querySelectorAll(".category-row"));
   if (!fadeTargets.length) {
     return;
-  }
-
-  for (const row of rows) {
-    row.style.opacity = "";
-    row.style.pointerEvents = "";
-  }
-
-  for (const target of fadeTargets) {
-    target.style.opacity = "";
-    target.style.pointerEvents = "";
   }
 
   const searchRect = (searchBar && searchBar.getBoundingClientRect()) || searchStage.getBoundingClientRect();
@@ -547,7 +517,7 @@ function updateTagViewportFade() {
   const fadeStartLine = fadeHiddenLine + TAG_FADE_START_DISTANCE;
   const fadeRange = Math.max(1, fadeStartLine - fadeHiddenLine);
 
-  for (const target of fadeTargets) {
+  const measurements = fadeTargets.map((target) => {
     const rect = target.getBoundingClientRect();
     let opacity = 1;
 
@@ -557,8 +527,16 @@ function updateTagViewportFade() {
       opacity = (rect.top - fadeHiddenLine) / fadeRange;
     }
 
-    const clamped = Math.max(0, Math.min(1, opacity));
-    target.style.opacity = clamped.toFixed(3);
-    target.style.pointerEvents = clamped < 0.02 ? "none" : "";
+    return { target, opacity };
+  });
+  for (const { target, opacity } of measurements) {
+    const nextOpacity = opacity === 1 ? "" : String(Math.round(opacity * 1000) / 1000);
+    const nextPointerEvents = opacity < 0.02 ? "none" : "";
+    if (target.style.opacity !== nextOpacity) {
+      target.style.opacity = nextOpacity;
+    }
+    if (target.style.pointerEvents !== nextPointerEvents) {
+      target.style.pointerEvents = nextPointerEvents;
+    }
   }
 }

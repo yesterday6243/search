@@ -926,6 +926,10 @@ button {
   opacity: 0 !important;
 }
 
+.tag-grid .is-sliding-slot {
+  transition: translate 210ms cubic-bezier(0.2, 0.85, 0.25, 1);
+}
+
 .tag-reflow-copy {
   position: fixed;
   z-index: 999;
@@ -2282,6 +2286,35 @@ body.is-tag-dragging {
 .tag-add-card:focus-visible {
   outline: 2px solid rgba(255, 255, 255, 0.9);
   outline-offset: 3px;
+}
+
+/* A continuous curve needs a longer run along each edge than a circular arc.
+   Keep the original radii as the fallback and leave capsule controls alone. */
+@supports (corner-shape: superellipse(1.6)) {
+  :is(.tag-card, .tag-add-card, .category-name, .category-expand-btn, .category-row-ghost,
+      .tile-icon, .tile-icon img, .icon-button, .engine-button, .engine-button-icon,
+      .engine-button-icon img, .dropdown-panel, .settings-drawer, .settings-panel,
+      .auth-modal, .confirm-modal, .sync-modal),
+  .settings-drawer.has-local-confirm::after {
+    corner-shape: superellipse(1.6);
+  }
+
+  .tag-card,
+  .tag-add-card,
+  .category-name,
+  .category-expand-btn,
+  .icon-button,
+  .engine-button {
+    border-radius: 42%;
+  }
+
+  .settings-drawer {
+    border-radius: 42px;
+  }
+
+  .dropdown-panel {
+    border-radius: 34px;
+  }
 }
 
 /* Tags fade out as they scroll up under the docked search bar.
