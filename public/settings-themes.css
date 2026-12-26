@@ -1821,3 +1821,47 @@
 .sync-modal[data-color-theme] .sync-auto-history-toggle[aria-expanded="true"] svg {
   rotate: 180deg;
 }
+
+/* Use the same nested corner hierarchy in all five settings tabs. */
+.settings-drawer[data-color-theme] {
+  --settings-group-radius: 22px;
+  --settings-choice-radius: 16px;
+  --settings-control-radius: 12px;
+}
+
+.settings-drawer[data-color-theme] :is(.settings-panel, #engineEditor .editor-card, .category-panel, .link-table) {
+  border-radius: var(--settings-group-radius);
+  background: color-mix(in srgb, var(--theme-bg) 14%, white);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--theme-accent) 7%, transparent);
+}
+
+.settings-drawer[data-color-theme] :is(.settings-anchor-nav-button, .settings-category-jump-card, .settings-category-jump-add,
+    .settings-theme-panel .icon-theme-choice) {
+  border-radius: var(--settings-choice-radius);
+}
+
+.settings-drawer[data-color-theme] .settings-anchor-nav-button.is-active {
+  background: color-mix(in srgb, var(--theme-accent) 7%, white);
+}
+
+.settings-drawer[data-color-theme] :is(.settings-anchor-nav-button span, .icon-theme-choice img, .radio-pill, .settings-page .ghost-button,
+    .settings-page .field :is(input:not([type="range"], [type="radio"], [type="checkbox"]), select),
+    .settings-page .settings-range-value input, .link-row-input, .link-row-url .link-row-input, .link-table-search) {
+  border-radius: var(--settings-control-radius);
+}
+
+@supports (corner-shape: superellipse(1.6)) {
+  .settings-drawer[data-color-theme] {
+    --settings-group-radius: 32px;
+    --settings-choice-radius: 23px;
+    --settings-control-radius: 17px;
+  }
+
+  .settings-drawer[data-color-theme] :is(.settings-panel, #engineEditor .editor-card, .category-panel, .link-table,
+      .settings-anchor-nav-button, .settings-category-jump-card, .settings-category-jump-add,
+      .icon-theme-choice, .icon-theme-choice img, .settings-anchor-nav-button span, .radio-pill, .settings-page .ghost-button,
+      .settings-page .field :is(input:not([type="range"], [type="radio"], [type="checkbox"]), select),
+      .settings-range-value input, .link-row-input, .link-table-search) {
+    corner-shape: superellipse(1.6);
+  }
+}

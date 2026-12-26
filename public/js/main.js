@@ -41,9 +41,6 @@ function bindEvents() {
     updateSearchClearButton();
     renderHistoryList(searchInput.value);
   });
-  searchIconButton.addEventListener("click", () => {
-    void triggerSearchFromIcon();
-  });
   searchClearButton.addEventListener("click", () => {
     searchInput.value = "";
     updateSearchClearButton();

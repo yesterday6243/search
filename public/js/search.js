@@ -289,15 +289,6 @@ function renderEngineMenu() {
   queueIconReadyStateCheck();
 }
 
-async function triggerSearchFromIcon() {
-  if (!searchInput.value.trim()) {
-    searchInput.focus();
-    return;
-  }
-
-  searchForm.requestSubmit();
-}
-
 async function handleSearch(event) {
   event.preventDefault();
   const query = searchInput.value.trim();

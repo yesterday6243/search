@@ -351,11 +351,12 @@ button {
 }
 
 .search-bar {
+  --search-action-width: 68px;
+  --search-action-radius: calc(var(--search-height-compact, var(--search-height)) / 2);
   display: flex;
-  align-items: center;
-  gap: 16px;
+  align-items: stretch;
   min-height: var(--search-height);
-  padding: 0 24px;
+  padding: 0;
   border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.96);
   border: 1px solid rgba(77, 112, 255, 0.22);
@@ -381,14 +382,15 @@ button {
 
 .search-icon-button {
   display: inline-flex;
+  flex: 0 0 var(--search-action-width);
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
   border: 0;
   background: transparent;
   color: #7a8598;
   padding: 0;
+  border-radius: var(--search-action-radius) 0 0 var(--search-action-radius);
+  cursor: pointer;
 }
 
 .search-icon-button:hover {
@@ -396,8 +398,9 @@ button {
 }
 
 .search-input {
-  width: 100%;
+  flex: 1 1 0;
   min-width: 0;
+  padding: 0 8px 0 0;
   border: 0;
   outline: none;
   background: transparent;
@@ -2198,13 +2201,11 @@ body.is-tag-dragging {
 /* Clear (×): plain icon like Google's — no circle, no outline, no rotation. */
 .search-clear-button {
   display: grid;
-  flex: 0 0 auto;
+  flex: 0 0 var(--search-action-width);
   place-items: center;
-  width: 32px;
-  height: 32px;
   padding: 0;
   border: 0;
-  border-radius: 0;
+  border-radius: 0 var(--search-action-radius) var(--search-action-radius) 0;
   color: #5f6368;
   background: transparent;
   font-size: 0;
@@ -2477,9 +2478,9 @@ body.is-tag-dragging {
   }
 
   .search-bar {
-    gap: 10px;
+    --search-action-width: 44px;
     min-height: var(--search-height-compact);
-    padding: 0 calc(var(--search-height-compact) + 4px) 0 18px;
+    padding: 0 calc(var(--search-height-compact) + 4px) 0 0;
     box-shadow:
       0 14px 30px rgba(30, 34, 48, 0.07),
       inset 0 0 0 1px rgba(255, 255, 255, 0.44);
@@ -2508,12 +2509,6 @@ body.is-tag-dragging {
     inset: 14%;
     width: 72%;
     height: 72%;
-  }
-
-  .search-icon-button {
-    flex: 0 0 auto;
-    width: 22px;
-    height: 22px;
   }
 
   /* 16px prevents iOS Safari from zooming the page on focus. */

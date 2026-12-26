@@ -5,7 +5,6 @@
 const searchInput = document.getElementById("searchInput");
 const searchBar = document.querySelector(".search-bar");
 const searchStage = document.querySelector(".search-stage");
-const searchIconButton = document.getElementById("searchIconButton");
 const searchClearButton = document.getElementById("searchClearButton");
 const historyPanel = document.getElementById("historyPanel");
 const engineMenu = document.getElementById("engineMenu");
