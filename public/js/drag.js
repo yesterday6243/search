@@ -153,10 +153,12 @@ function startTagPointerDrag() {
     deferred: appState.categories.reduce((sum, category) => sum + category.links.length, 0) >= 50,
     dropTarget: null,
     lastTargetCard: null,
-    scrollParent: getScrollParent(tagBoard),
   });
   card.classList.add("is-drag-placeholder");
   tagBoard.classList.add("is-tag-pointer-dragging");
+  const actions = document.querySelector(".tag-drop-actions");
+  actions.style.setProperty("--drop-accent", getComputedStyle(quickAddModal).getPropertyValue("--theme-accent"));
+  actions.classList.add("is-visible");
   document.body.classList.add("is-tag-dragging");
   if (tagPointerDrag.deferred) {
     tagPointerDrag.originIndex = Array.prototype.indexOf.call(card.parentElement.children, card);
@@ -176,7 +178,16 @@ function positionDraggedTag(pointerX, pointerY) {
   const left = pointerX - offsetX;
   const top = pointerY - offsetY;
   const centerY = top + halfHeight;
-  updateTagDragPlaceholder(left + halfWidth, centerY);
+  const centerX = left + halfWidth;
+  const hit = document.elementFromPoint(centerX, centerY);
+  const zone = hit?.closest("[data-tag-action]");
+  if (zone !== tagPointerDrag.zone) {
+    tagPointerDrag.zone?.classList.remove("is-target");
+    zone?.classList.add("is-target");
+    ghost.classList.toggle("is-over-action", Boolean(zone));
+    tagPointerDrag.zone = zone;
+  }
+  if (!zone) updateTagDragPlaceholder(centerX, centerY, hit);
   ghost.style.translate = `${left}px ${top}px`;
   return centerY;
 }
@@ -191,19 +202,18 @@ function scheduleTagDragFrame() {
       return;
     }
     const centerY = positionDraggedTag(tagPointerDrag.pointerX, tagPointerDrag.pointerY);
-    if (autoScrollDuringTagDrag(centerY)) {
+    if (!tagPointerDrag.zone && autoScrollDuringTagDrag(centerY)) {
       scheduleTagDragFrame();
     }
   });
 }
 
-function updateTagDragPlaceholder(pointerX, pointerY) {
+function updateTagDragPlaceholder(pointerX, pointerY, hit) {
   const placeholder = tagPointerDrag.card;
   if (tagPointerDrag.deferred) {
     previewTagDrop(pointerX, pointerY);
     return;
   }
-  const hit = document.elementFromPoint(pointerX, pointerY);
   const targetCard = hit?.closest(".tag-card");
 
   if (targetCard && targetCard !== placeholder && tagBoard.contains(targetCard)) {
@@ -268,6 +278,7 @@ function invalidateDragSlots() {
 
 function collectDragSlots() {
   const slots = [];
+  const scrollTop = tagStage.scrollTop;
   for (const grid of tagBoard.querySelectorAll(".tag-grid")) {
     const first = grid.firstElementChild;
     if (!first) continue;
@@ -282,9 +293,9 @@ function collectDragSlots() {
     const row = grid.closest(".category-row");
     const clipped = row.classList.contains("has-overflow") && !row.classList.contains("is-expanded");
     slots.push({
-      grid, bounds, columns, left, top: rect.top + window.scrollY, width,
+      grid, bounds, columns, left, top: rect.top + scrollTop, width,
       pitchX: width + gap, pitchY: width + (parseFloat(style.rowGap) || 0),
-      bottom: bounds.bottom + window.scrollY,
+      bottom: bounds.bottom + scrollTop,
       limit: clipped ? columns * getCollapsedRowCount(row) : grid.childElementCount,
       clipped,
     });
@@ -298,7 +309,8 @@ function previewTagDrop(x, y) {
     drag.slots = collectDragSlots();
     drag.dropTarget = null;
   }
-  const pageY = y + window.scrollY;
+  if (y < tagStage.offsetTop) return;
+  const pageY = y + tagStage.scrollTop;
   const slot = drag.slots.find(s => pageY >= s.top && pageY < s.bottom && x >= s.bounds.left && x <= s.bounds.right);
   if (!slot) return;
   const { grid, columns, left, top, width, pitchX, pitchY, limit, clipped } = slot;
@@ -562,14 +574,8 @@ function isRectVisibleIn(rect, clipRect) {
   );
 }
 
-function autoScrollDuringTagDrag(pointerY, scroller = tagPointerDrag.scrollParent) {
-  if (!scroller) {
-    return false;
-  }
-  const isRoot = scroller === document.scrollingElement || scroller === document.body;
-  const bounds = isRoot
-    ? { top: 0, bottom: window.innerHeight }
-    : scroller.getBoundingClientRect();
+function autoScrollDuringTagDrag(pointerY) {
+  const bounds = tagStage.getBoundingClientRect();
   let delta = 0;
   if (pointerY < bounds.top + TAG_DRAG_AUTOSCROLL_EDGE) {
     delta = -Math.ceil((bounds.top + TAG_DRAG_AUTOSCROLL_EDGE - pointerY) / 6);
@@ -579,24 +585,18 @@ function autoScrollDuringTagDrag(pointerY, scroller = tagPointerDrag.scrollParen
   if (!delta) {
     return false;
   }
-  const before = scroller.scrollTop;
-  scroller.scrollTop += delta;
-  return scroller.scrollTop !== before;
+  const before = tagStage.scrollTop;
+  tagStage.scrollTop += delta;
+  return tagStage.scrollTop !== before;
 }
 
-function getScrollParent(element) {
-  let node = element?.parentElement;
-  while (node) {
-    const { overflowY } = window.getComputedStyle(node);
-    if (/(auto|scroll)/.test(overflowY) && node.scrollHeight > node.clientHeight) {
-      return node;
-    }
-    node = node.parentElement;
-  }
-  return document.scrollingElement;
-}
-
-function finishTagPointerDrag(commit) {
+async function finishTagPointerDrag(commit) {
+  const action = commit && tagPointerDrag.zone?.dataset.tagAction;
+  // Action drops roll back both live reordering and deferred previews.
+  if (action) commit = false;
+  tagPointerDrag.zone?.classList.remove("is-target");
+  tagPointerDrag.zone = null;
+  document.querySelector(".tag-drop-actions").classList.remove("is-visible");
   const { card, ghost, originParent, originNext, originCategoryId } = tagPointerDrag;
   const linkId = card.dataset.linkId;
   detachTagPointerListeners();
@@ -630,6 +630,23 @@ function finishTagPointerDrag(commit) {
     );
   }
 
+  if (action) {
+    // Keep the source slot invisible while the confirmation is open. Only cancel restores it.
+    ghost.remove();
+    tagBoard.classList.remove("is-tag-pointer-dragging");
+    document.body.classList.remove("is-tag-dragging");
+    try {
+      if (action === "edit") openQuickAdd(originCategoryId, linkId);
+      if (action === "delete") await confirmTagDeletion(originCategoryId, linkId, card);
+    } finally {
+      card.classList.remove("is-drag-placeholder");
+      resetTagPointerDrag();
+      if (!deferred && card.isConnected) renderTagBoard();
+    }
+    return;
+  }
+
+  ghost.classList.remove("is-over-action");
   const targetRect = card.getBoundingClientRect();
   ghost.classList.add("is-settling");
   ghost.classList.remove("is-lifted");
@@ -672,6 +689,41 @@ function finishTagPointerDrag(commit) {
         showNotice("标签位置保存失败，请重试", "error");
       });
   }, TAG_SETTLE_DURATION_MS);
+}
+
+async function confirmTagDeletion(categoryId, linkId, card) {
+  if (!authState.loggedIn) {
+    openAuthModal(authState.userCount === 0 ? AUTH_MODE_REGISTER : AUTH_MODE_LOGIN);
+    return;
+  }
+  const category = appState.categories.find((item) => item.id === categoryId);
+  const link = category?.links.find((item) => item.id === linkId);
+  if (!link) return;
+  const confirmed = await openConfirmDialog({
+    title: "删除标签",
+    message: `确定从「${category.name}」删除「${link.label}」吗？`,
+    confirmText: "删除",
+    tone: "danger",
+  });
+  if (!confirmed || !authState.loggedIn) return;
+  const categories = appState.categories.map((item) => item.id === categoryId
+    ? { ...item, links: item.links.filter((entry) => entry.id !== linkId) }
+    : item);
+  try {
+    // Keep the existing nodes for the gap-closing animation. Filtered rows may disappear entirely.
+    if (card.isConnected && !homeTagSearchQuery) {
+      const grid = card.parentElement;
+      animateTagReflow(() => card.remove(), grid);
+      lastTagBoardRenderKey = getTagBoardRenderKey(categories);
+      queueTagOverflowLayoutUpdate();
+    }
+    await updateState({ categories });
+    showNotice(`已删除「${link.label}」`, "deleted");
+  } catch (error) {
+    console.error(error);
+    renderTagBoard();
+    showNotice("删除失败，请重试", "error");
+  }
 }
 
 function detachTagPointerListeners() {
@@ -829,7 +881,6 @@ function startRowPointerDrag() {
     offsetY: rowPointerDrag.startY - rect.top,
     ghostLeft: rect.left,
     originNext: row.nextElementSibling,
-    scrollParent: getScrollParent(tagBoard),
   });
   row.classList.add("is-row-placeholder");
   tagBoard.classList.add("is-row-dragging");
@@ -854,7 +905,7 @@ function scheduleRowDragFrame() {
     // Locked to the vertical axis, like reordering a list on iOS.
     ghost.style.translate = `${ghostLeft}px ${pointerY - offsetY}px`;
     updateRowDragPlaceholder(pointerY - offsetY + rowPointerDrag.row.offsetHeight / 2);
-    if (autoScrollDuringTagDrag(pointerY, rowPointerDrag.scrollParent)) {
+    if (autoScrollDuringTagDrag(pointerY)) {
       scheduleRowDragFrame();
     }
   });

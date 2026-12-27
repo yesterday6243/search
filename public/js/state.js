@@ -14,6 +14,7 @@ const brandIconDisplay = document.getElementById("brandIconDisplay");
 const brandTextDisplay = document.getElementById("brandTextDisplay");
 const siteFavicon = document.getElementById("siteFavicon");
 const tagBoard = document.getElementById("tagBoard");
+const tagStage = document.querySelector(".tag-stage");
 const syncStatus = document.getElementById("syncStatus");
 const homeTagSearch = document.getElementById("homeTagSearch");
 const homeTagSearchButton = document.getElementById("homeTagSearchButton");
@@ -151,12 +152,8 @@ const GENERIC_ICON_SERVICE_PATTERN = /google\.com\/s2\/favicons|icons\.duckduckg
 const NOTICE_HIDE_DELAY_MS = 2200;
 const SEARCH_BAR_HEIGHT_MIN = 52;
 const SEARCH_BAR_HEIGHT_MAX = 96;
-const TAG_FADE_START_DISTANCE = 34;
-// Where CSS scroll-driven animations exist, styles.css fades tags on the compositor;
-// the per-frame JS fade below is only a fallback (it always lags fast scrolling by a frame or more).
-const SUPPORTS_SCROLL_DRIVEN_FADE =
-  typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("animation-timeline: view()");
-const TAG_FADE_HIDDEN_OFFSET = 2;
+const SUPPORTS_SEARCH_DOCK = CSS.supports("(timeline-scope: --tag-scroll) and (animation-range: 0px 100px)");
+const SUPPORTS_SCROLL_DRIVEN_FADE = CSS.supports("animation-timeline: view()");
 const BING_RECENT_COUNT_MIN = 1;
 const BING_RECENT_COUNT_MAX = 8;
 const BACKGROUND_SEED_PRESETS = [
@@ -240,7 +237,6 @@ const tagPointerDrag = {
   originNext: null,
   originCategoryId: "",
   lastTargetCard: null,
-  scrollParent: null,
   suppressClick: false,
 };
 const ROW_DRAG_TOUCH_HOLD_MS = 260;
@@ -259,7 +255,6 @@ const rowPointerDrag = {
   offsetY: 0,
   ghostLeft: 0,
   originNext: null,
-  scrollParent: null,
 };
 
 let appState = null;

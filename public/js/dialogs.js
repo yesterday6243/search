@@ -59,6 +59,8 @@ function openConfirmDialog({
   if (useInput && confirmModalInput) {
     confirmModalInput.focus();
     confirmModalInput.select();
+  } else if (tone === "danger") {
+    confirmModalCancelButton?.focus();
   } else {
     confirmModalConfirmButton?.focus();
   }

@@ -23,7 +23,10 @@
   --topbar-sticky-height: 84px;
   --search-stick-gap: 12px;
   --search-stick-top: calc(var(--topbar-sticky-height) + var(--search-stick-gap));
-  --search-fade-height: 44px;
+  --search-travel: calc(42px + clamp(64px, 13vh, 140px) - var(--search-stick-gap));
+  --tag-fade-distance: 34px;
+  --tag-viewport-top: calc(var(--search-stick-top) + var(--search-height-compact, var(--search-height)) + 2px);
+  --home-width: min(1600px, calc(100vw - 64px));
   /* 7.5 rows: the half row hints that the list scrolls. */
   --history-visible-items: 7.5;
   --history-row-height: 64px;
@@ -54,12 +57,11 @@ body {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  overflow-x: hidden;
-  overflow-y: auto;
+  overflow: hidden;
   padding-top: var(--topbar-sticky-height);
 }
 
-body.drawer-open {
+body.drawer-open .tag-stage {
   overflow: hidden;
 }
 
@@ -321,20 +323,32 @@ button {
 
 .layout {
   flex: 1;
-  width: min(1600px, calc(100vw - 64px));
+  width: var(--home-width);
   margin: 0 auto;
-  padding: 42px 0 52px;
-  overflow: visible;
+  min-height: 0;
+  timeline-scope: --tag-scroll;
 }
 
 .search-stage {
   display: flex;
   justify-content: center;
-  margin-top: clamp(64px, 13vh, 140px);
-  padding-bottom: 18px;
-  position: sticky;
-  top: var(--search-stick-top);
+  margin-top: var(--search-stick-gap);
+  position: relative;
+  transform: translateY(max(0px, var(--search-travel) - var(--tag-scroll-offset, 0px)));
   z-index: 32;
+}
+
+@supports (timeline-scope: --tag-scroll) and (animation-range: 0px 100px) {
+  .search-stage {
+    animation: dock-search linear both;
+    animation-timeline: --tag-scroll;
+    animation-range: 0px var(--search-travel);
+  }
+}
+
+@keyframes dock-search {
+  from { transform: translateY(var(--search-travel)); }
+  to { transform: translateY(0); }
 }
 
 .search-panel {
@@ -624,8 +638,13 @@ button {
 }
 
 .tag-stage {
-  margin-top: 48px;
-  position: relative;
+  /* The scrollport clips every row, even if a fast scroll skips the entire fade. */
+  position: fixed;
+  inset: var(--tag-viewport-top) 0 0;
+  overflow: hidden auto;
+  scroll-timeline: --tag-scroll block;
+  padding: calc(var(--search-travel) + 64px) 0 52px;
+  scroll-padding-top: var(--tag-fade-distance);
   z-index: 5;
 }
 
@@ -635,7 +654,8 @@ button {
   flex-direction: column;
   gap: 24px;
   align-items: center;
-  width: 100%;
+  width: var(--home-width);
+  margin-inline: auto;
 }
 
 /* Row drag: the picked row leaves an empty slot; a lifted copy follows the pointer vertically. */
@@ -772,8 +792,7 @@ button {
 }
 
 .category-row.has-overflow .category-links {
-  /* `clip` (not `hidden`): clips the same way but is not a scroll container,
-     so the tags' scroll-driven fade still tracks the page scroll. */
+  /* Keep the view timeline relative to .tag-stage, not the individual category. */
   overflow: hidden;
   overflow: clip;
   max-height: calc(var(--tile-size) + var(--lift-room));
@@ -940,6 +959,82 @@ button {
   pointer-events: none;
 }
 
+.tag-drop-actions {
+  display: none;
+  position: fixed;
+  z-index: 1100;
+  inset: max(8px, env(safe-area-inset-top)) 0 auto;
+  margin-inline: auto;
+  width: min(376px, 92vw);
+  gap: 16px;
+  pointer-events: none;
+}
+
+.tag-drop-actions.is-visible {
+  display: flex;
+}
+
+body:has(> .tag-drop-actions.is-visible) .topbar {
+  visibility: hidden;
+}
+
+[data-tag-action] {
+  --action-color: var(--drop-accent, #416b58);
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  height: clamp(48px, calc(var(--topbar-sticky-height) - 16px), 68px);
+  border: 2px dashed rgb(255 255 255 / 78%);
+  border-radius: 18px;
+  background: transparent;
+  color: white;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 55%);
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 48%));
+  font-weight: 700;
+  pointer-events: auto;
+  transition: background-color 140ms, border-color 140ms, box-shadow 140ms;
+}
+
+[data-tag-action="delete"] { --action-color: #c32f43; }
+[data-tag-action].is-target {
+  border-color: white;
+  background: color-mix(in srgb, var(--action-color) 74%, transparent);
+  box-shadow: 0 4px 18px color-mix(in srgb, var(--action-color) 32%, transparent);
+}
+
+[data-tag-action] svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-tag-action] svg { transition: transform 160ms var(--ease-spring); }
+  [data-tag-action].is-target svg { transform: scale(1.18) rotate(-8deg); }
+  .notice-toast[data-tone="deleted"] { animation: deletion-notice 230ms ease-out; }
+}
+
+@keyframes deletion-notice {
+  from { opacity: 0; translate: 0 10px; }
+}
+
+.notice-toast[data-tone="deleted"]::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 6px;
+  margin: 0 10px 4px 0;
+  border: solid #91e4bb;
+  border-width: 0 0 2px 2px;
+  transform: rotate(-45deg);
+}
+
 .tag-drag-ghost {
   position: fixed;
   top: 0;
@@ -959,6 +1054,13 @@ button {
   scale: 1.12;
   opacity: 0.97;
   box-shadow: 0 22px 44px rgba(18, 28, 45, 0.3);
+}
+
+.tag-drag-ghost.is-over-action {
+  scale: 0.45;
+  opacity: 0;
+  transition: scale 150ms ease-in, opacity 110ms ease-out;
+  box-shadow: none;
 }
 
 .tag-drag-ghost.is-settling {
@@ -2318,18 +2420,11 @@ body.is-tag-dragging {
   }
 }
 
-/* Tags fade out as they scroll up under the docked search bar.
-   Scroll-driven animation: runs on the compositor in lockstep with scrolling
-   (the JS fallback in app.js is only used where this is unsupported). */
-:root {
-  --tag-fade-distance: 34px;
-  --tag-fade-line: calc(var(--search-stick-top) + var(--search-height) + 2px);
-}
-
+/* Fade relative to the scrollport, not the full page. Clipping is independent of this effect. */
 @supports (animation-timeline: view()) {
   .tag-board :is(.tag-card, .tag-add-card, .category-name, .category-expand-btn) {
     animation: tag-scroll-fade linear both;
-    animation-timeline: view(block calc(var(--tag-fade-line) + var(--tag-fade-distance)) 0px);
+    animation-timeline: view(block var(--tag-fade-distance) 0px);
     animation-range: exit 0px exit var(--tag-fade-distance);
   }
 }
@@ -2337,7 +2432,6 @@ body.is-tag-dragging {
 @keyframes tag-scroll-fade {
   to {
     opacity: 0;
-    visibility: hidden;
   }
 }
 
@@ -2372,8 +2466,8 @@ body.is-tag-dragging {
 }
 
 @media (min-width: 900px) and (max-width: 1320px) {
-  .layout {
-    width: calc(100vw - 48px);
+  :root {
+    --home-width: calc(100vw - 48px);
   }
 
   .topbar {
@@ -2398,7 +2492,8 @@ body.is-tag-dragging {
     --topbar-sticky-height: 64px;
     --search-stick-gap: 8px;
     --search-height-compact: min(var(--search-height), 58px);
-    --tag-fade-line: calc(var(--search-stick-top) + var(--search-height-compact) + 2px);
+    --search-travel: calc(12px + clamp(28px, 7vh, 72px) - var(--search-stick-gap));
+    --home-width: calc(100vw - (var(--page-gutter) * 2));
   }
 
   .topbar {
@@ -2456,18 +2551,7 @@ body.is-tag-dragging {
     white-space: nowrap;
   }
 
-  .layout {
-    width: calc(100vw - (var(--page-gutter) * 2));
-    padding-top: 12px;
-    padding-bottom: calc(32px + env(safe-area-inset-bottom));
-  }
-
   /* Search: engine switch sits inside the bar, like mobile browsers. */
-  .search-stage {
-    margin-top: clamp(28px, 7vh, 72px);
-    padding-bottom: 10px;
-  }
-
   .search-panel {
     width: 100%;
   }
@@ -2535,7 +2619,9 @@ body.is-tag-dragging {
   /* Tag board: same layout as desktop (category pill · tiles · expand button),
      scaled down. Tile size is derived from the space left between the two side columns. */
   .tag-stage {
-    margin-top: 24px;
+    padding-top: calc(var(--search-travel) + 32px);
+    padding-bottom: calc(32px + env(safe-area-inset-bottom));
+    --tag-fade-distance: 30px;
   }
 
   .tag-board {

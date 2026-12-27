@@ -1745,9 +1745,17 @@
 }
 
 .quick-add-modal[data-color-theme] .quick-add-preview-icon {
+  display: block;
   width: 28px;
   height: 28px;
   border-radius: 7px;
+}
+
+.quick-add-preview-icon img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
 .quick-add-modal[data-color-theme] .quick-add-status {

@@ -1,7 +1,9 @@
 // Homepage "+" quick-add dialog: URL lookup (name + icon) and adding the tag.
 // Classic script sharing the page's global scope; load order is defined in index.html.
 
-function openQuickAdd(categoryId) {
+let quickAddEditId = "";
+
+function openQuickAdd(categoryId, editId = "") {
   if (!quickAddModal || !appState) {
     return;
   }
@@ -13,15 +15,24 @@ function openQuickAdd(categoryId) {
   if (!category) {
     return;
   }
+  const link = editId && category.links.find((item) => item.id === editId);
+  if (editId && !link) return;
   quickAddCategoryId = categoryId;
-  quickAddNameEdited = false;
+  quickAddEditId = editId;
+  quickAddNameEdited = Boolean(link);
   quickAddLookupUrl = "";
   quickAddLookupPromise = null;
   quickAddForm.reset();
-  quickAddMeta.textContent = `添加到「${category.name}」`;
+  document.getElementById("quickAddTitle").textContent = link ? "编辑标签" : "添加标签";
+  quickAddForm.querySelector('[type="submit"]').textContent = link ? "保存" : "添加";
+  quickAddMeta.textContent = `${link ? "所属分类" : "添加到"}「${category.name}」`;
+  if (link) {
+    quickAddUrlInput.value = link.url;
+    quickAddNameInput.value = link.label;
+  }
   setQuickAddStatus("");
   setQuickAddMessage("");
-  renderQuickAddPreview("");
+  renderQuickAddPreview(link?.url || "");
   quickAddModal.classList.remove("hidden");
   quickAddModal.setAttribute("aria-hidden", "false");
   syncOverlayVisibility();
@@ -148,6 +159,7 @@ function setQuickAddMessage(message) {
 
 async function handleQuickAddSubmit(event) {
   event.preventDefault();
+  const editId = quickAddEditId;
   const category = appState?.categories.find((item) => item.id === quickAddCategoryId);
   const url = normalizeQuickAddUrl(quickAddUrlInput.value);
   if (!category) {
@@ -160,7 +172,7 @@ async function handleQuickAddSubmit(event) {
     return;
   }
   const sameUrl = (value) => String(value || "").replace(/\/+$/, "").toLowerCase() === url.replace(/\/+$/, "").toLowerCase();
-  if (category.links.some((link) => sameUrl(link.url))) {
+  if (category.links.some((link) => link.id !== editId && sameUrl(link.url))) {
     setQuickAddMessage(`这个网址已经在「${category.name}」里了`);
     return;
   }
@@ -172,20 +184,34 @@ async function handleQuickAddSubmit(event) {
       quickAddLookupPromise = lookupQuickAddMeta(url);
     }
     await Promise.race([quickAddLookupPromise, new Promise((resolve) => window.setTimeout(resolve, 3000))]);
+    if (quickAddModal.classList.contains("hidden") || quickAddEditId !== editId ||
+        quickAddCategoryId !== category.id || normalizeQuickAddUrl(quickAddUrlInput.value) !== url) return;
   }
   const label = (quickAddNameInput.value.trim() || getHostDisplayName(url) || "新标签").slice(0, 18);
 
-  const linkId = createId("link");
+  const linkId = editId || createId("link");
   const categories = structuredClone(appState.categories);
-  categories.find((item) => item.id === category.id).links.push({ id: linkId, label, url });
+  const links = categories.find((item) => item.id === category.id)?.links;
+  if (!links) return closeQuickAdd();
+  if (editId) {
+    const link = links.find((item) => item.id === editId);
+    if (!link) return closeQuickAdd();
+    Object.assign(link, { label, url });
+  } else {
+    links.push({ id: linkId, label, url });
+  }
   try {
     await updateState({ categories });
   } catch (error) {
     console.error(error);
-    setQuickAddMessage("添加失败，请重试");
+    setQuickAddMessage(editId ? "保存失败，请重试" : "添加失败，请重试");
     return;
   }
   closeQuickAdd();
+  if (editId) {
+    showNotice(`已更新「${label}」`, "success");
+    return;
+  }
   revealAddedLink(category.id, linkId);
   showNotice(`已添加「${label}」到「${category.name}」`, "success");
 }

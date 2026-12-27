@@ -89,6 +89,12 @@ function bindEvents() {
   confirmModalCancelButton?.addEventListener("click", () => {
     resolveConfirmDialog(false);
   });
+  confirmModal?.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      resolveConfirmDialog(false);
+    }
+  });
   confirmModalConfirmButton?.addEventListener("click", () => {
     resolveConfirmDialog(true);
   });
@@ -194,7 +200,11 @@ function bindEvents() {
   window.addEventListener("pointermove", handleSettingsQuickThumbPointerMove);
   window.addEventListener("pointerup", handleSettingsQuickThumbPointerUp);
   window.addEventListener("pointercancel", handleSettingsQuickThumbPointerUp);
-  window.addEventListener("scroll", queueTagViewportFadeUpdate, { passive: true });
+  if (!SUPPORTS_SEARCH_DOCK || !SUPPORTS_SCROLL_DRIVEN_FADE) {
+    tagStage.addEventListener("scroll", queueTagViewportFadeUpdate, { passive: true });
+  }
+  document.addEventListener("wheel", scrollTagsFromHeader, { passive: true });
+  document.addEventListener("keydown", scrollTagsFromKeyboard);
   window.addEventListener("resize", queueSettingsQuickScrollUpdate, { passive: true });
   window.addEventListener("resize", queueTagViewportFadeUpdate, { passive: true });
   window.addEventListener("resize", queueTagLabelFit, { passive: true });
@@ -283,6 +293,9 @@ function bindEvents() {
   });
 
   tagBoard.addEventListener("dragstart", handleTagDragStart);
+  for (const type of ["pointerdown", "click", "auxclick", "contextmenu"]) {
+    tagBoard.addEventListener(type, blockFadedTagInteraction, true);
+  }
   tagBoard.addEventListener("pointerdown", handleTagPointerDown);
   tagBoard.addEventListener("pointerdown", handleRowPointerDown);
   tagBoard.addEventListener("click", handleTagDragClickGuard, true);

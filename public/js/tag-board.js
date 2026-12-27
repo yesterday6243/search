@@ -2,6 +2,8 @@
 // Classic script sharing the page's global scope; load order is defined in index.html.
 
 let lastTagBoardRenderKey = "";
+const visibleFadeTargets = new Set();
+let fadeObserver;
 
 function renderTagBoardIfChanged() {
   if (getTagBoardRenderKey() !== lastTagBoardRenderKey) {
@@ -14,6 +16,8 @@ function getTagBoardRenderKey(categories = appState?.categories || []) {
 }
 
 function renderTagBoard() {
+  fadeObserver?.disconnect();
+  visibleFadeTargets.clear();
   lastTagBoardRenderKey = getTagBoardRenderKey();
   if (!appState.categories.length) {
     tagBoard.innerHTML = '<div class="empty-state">当前还没有标签分类，去右上角设置里添加即可。</div>';
@@ -110,6 +114,7 @@ function renderTagBoard() {
     .join("");
   queueTagOverflowLayoutUpdate();
   queueTagLabelFit();
+  if (!SUPPORTS_SCROLL_DRIVEN_FADE) observeTagFadeTargets();
   queueTagViewportFadeUpdate();
   queueIconReadyStateCheck();
 }
@@ -362,7 +367,7 @@ function getScrollReserveNode() {
     scrollReserveNode.className = "scroll-reserve";
     scrollReserveNode.setAttribute("aria-hidden", "true");
     tagBoard.after(scrollReserveNode);
-    window.addEventListener("scroll", releaseScrollReserve, { passive: true });
+    tagStage.addEventListener("scroll", releaseScrollReserve, { passive: true });
     window.addEventListener("resize", releaseScrollReserve, { passive: true });
   }
   return scrollReserveNode;
@@ -384,7 +389,7 @@ function releaseScrollReserve() {
   if (!node || !node.offsetHeight) {
     return;
   }
-  const scroller = document.scrollingElement;
+  const scroller = tagStage;
   const reserve = node.offsetHeight;
   const contentHeight = scroller.scrollHeight - reserve;
   const needed = Math.max(0, Math.ceil(scroller.scrollTop + scroller.clientHeight - contentHeight));
@@ -482,11 +487,65 @@ function handleHomeTagSearchInput(event) {
   renderTagBoard();
 }
 
-function queueTagViewportFadeUpdate() {
-  if (SUPPORTS_SCROLL_DRIVEN_FADE) {
-    return;
+// Keep the wheel working above the scrollport without taking over native list scrolling.
+function scrollTagsFromHeader(event) {
+  if (event.ctrlKey || tagStage.contains(event.target) || document.body.classList.contains("drawer-open")) return;
+  if (event.target.closest(".dropdown-panel")) return;
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? tagStage.clientHeight : 1;
+  tagStage.scrollTop += event.deltaY * unit;
+}
+
+function scrollTagsFromKeyboard(event) {
+  if (event.target !== document.body || event.defaultPrevented || event.ctrlKey || event.altKey ||
+      event.metaKey || document.body.classList.contains("drawer-open")) return;
+  const page = tagStage.clientHeight * 0.9;
+  switch (event.key) {
+    case "PageDown": tagStage.scrollBy(0, page); break;
+    case "PageUp": tagStage.scrollBy(0, -page); break;
+    case " ": tagStage.scrollBy(0, event.shiftKey ? -page : page); break;
+    case "ArrowDown": tagStage.scrollBy(0, 40); break;
+    case "ArrowUp": tagStage.scrollBy(0, -40); break;
+    case "Home": tagStage.scrollTop = 0; break;
+    case "End": tagStage.scrollTop = tagStage.scrollHeight; break;
+    default: return;
   }
-  if (!tagBoard || !searchStage) {
+  event.preventDefault();
+}
+
+// Opacity-only fades leave hit testing enabled. Check just the pressed tile, never all tiles on scroll.
+function blockFadedTagInteraction(event) {
+  const target = event.target.closest(".tag-card, .tag-add-card, .category-expand-btn, .category-head");
+  if (!target) return;
+  const surface = target.querySelector(".category-name") || target;
+  if (Number(getComputedStyle(surface).opacity) < 0.02) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+}
+
+// Only browsers without view timelines need JS measurements. Track visible tiles once per render.
+function observeTagFadeTargets() {
+  if (!fadeObserver && typeof IntersectionObserver !== "undefined") {
+    fadeObserver = new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (isIntersecting) {
+          visibleFadeTargets.add(target);
+        } else if (visibleFadeTargets.delete(target)) {
+          target.style.opacity = "";
+          target.style.pointerEvents = "";
+        }
+      }
+      queueTagViewportFadeUpdate();
+    }, { root: tagStage });
+  }
+  for (const target of tagBoard.querySelectorAll(".tag-card, .tag-add-card, .category-name, .category-expand-btn")) {
+    if (fadeObserver) fadeObserver.observe(target);
+    else visibleFadeTargets.add(target);
+  }
+}
+
+function queueTagViewportFadeUpdate() {
+  if (SUPPORTS_SEARCH_DOCK && SUPPORTS_SCROLL_DRIVEN_FADE) {
     return;
   }
 
@@ -501,23 +560,16 @@ function queueTagViewportFadeUpdate() {
 }
 
 function updateTagViewportFade() {
-  if (!tagBoard || !searchStage) {
-    return;
+  if (!SUPPORTS_SEARCH_DOCK) {
+    searchStage.style.setProperty("--tag-scroll-offset", `${Math.max(0, tagStage.scrollTop)}px`);
   }
+  if (!visibleFadeTargets.size) return;
 
-  const fadeTargets = Array.from(
-    tagBoard.querySelectorAll(".tag-card, .category-name, .category-expand-btn, .category-mobile-title")
-  );
-  if (!fadeTargets.length) {
-    return;
-  }
+  const fadeHiddenLine = tagStage.getBoundingClientRect().top;
+  const fadeRange = parseFloat(getComputedStyle(tagStage).getPropertyValue("--tag-fade-distance"));
+  const fadeStartLine = fadeHiddenLine + fadeRange;
 
-  const searchRect = (searchBar && searchBar.getBoundingClientRect()) || searchStage.getBoundingClientRect();
-  const fadeHiddenLine = searchRect.bottom + TAG_FADE_HIDDEN_OFFSET;
-  const fadeStartLine = fadeHiddenLine + TAG_FADE_START_DISTANCE;
-  const fadeRange = Math.max(1, fadeStartLine - fadeHiddenLine);
-
-  const measurements = fadeTargets.map((target) => {
+  const measurements = Array.from(visibleFadeTargets, (target) => {
     const rect = target.getBoundingClientRect();
     let opacity = 1;
 
