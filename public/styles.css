@@ -351,6 +351,26 @@ button {
   to { transform: translateY(0); }
 }
 
+/* Travel 3/4 of the way at scroll speed, then brake to zero over 3/8 of the travel.
+   The extra 1/8 comes out of the gap before the first row, not the clip boundary. */
+@supports (timeline-scope: --tag-scroll) and (animation-range: 0px 100px) {
+  @media (prefers-reduced-motion: no-preference) {
+    .search-stage {
+      animation-name: dock-search-soft;
+      animation-range: 0px calc(var(--search-travel) * 1.125);
+    }
+  }
+}
+
+@keyframes dock-search-soft {
+  from { transform: translateY(var(--search-travel)); }
+  66.6667% {
+    transform: translateY(calc(var(--search-travel) * 0.25));
+    animation-timing-function: cubic-bezier(0.333333, 0.5, 0.666667, 1);
+  }
+  to { transform: translateY(0); }
+}
+
 .search-panel {
   position: relative;
   width: min(1280px, 100%);
@@ -1093,6 +1113,8 @@ body.is-tag-dragging {
 }
 
 .tile-icon img {
+  /* Avoid promoting every bookmark image underneath its own scroll-driven fade. */
+  backface-visibility: visible;
   transition: border-radius 220ms ease;
 }
 
@@ -2423,7 +2445,7 @@ body.is-tag-dragging {
 /* Fade relative to the scrollport, not the full page. Clipping is independent of this effect. */
 @supports (animation-timeline: view()) {
   .tag-board :is(.tag-card, .tag-add-card, .category-name, .category-expand-btn) {
-    animation: tag-scroll-fade linear both;
+    animation: tag-scroll-fade cubic-bezier(0.333333, 0, 0.666667, 1) both;
     animation-timeline: view(block var(--tag-fade-distance) 0px);
     animation-range: exit 0px exit var(--tag-fade-distance);
   }

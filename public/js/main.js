@@ -203,7 +203,12 @@ function bindEvents() {
   if (!SUPPORTS_SEARCH_DOCK || !SUPPORTS_SCROLL_DRIVEN_FADE) {
     tagStage.addEventListener("scroll", queueTagViewportFadeUpdate, { passive: true });
   }
+  tagStage.addEventListener("wheel", handleTagWheel, { passive: false });
   document.addEventListener("wheel", scrollTagsFromHeader, { passive: true });
+  document.addEventListener("pointerdown", stopTagWheel, { capture: true, passive: true });
+  document.addEventListener("keydown", stopTagWheel, true);
+  window.addEventListener("blur", stopTagWheel);
+  window.addEventListener("resize", stopTagWheel);
   document.addEventListener("keydown", scrollTagsFromKeyboard);
   window.addEventListener("resize", queueSettingsQuickScrollUpdate, { passive: true });
   window.addEventListener("resize", queueTagViewportFadeUpdate, { passive: true });

@@ -16,6 +16,7 @@ function getTagBoardRenderKey(categories = appState?.categories || []) {
 }
 
 function renderTagBoard() {
+  stopTagWheel();
   fadeObserver?.disconnect();
   visibleFadeTargets.clear();
   lastTagBoardRenderKey = getTagBoardRenderKey();
@@ -487,12 +488,84 @@ function handleHomeTagSearchInput(event) {
   renderTagBoard();
 }
 
-// Keep the wheel working above the scrollport without taking over native list scrolling.
-function scrollTagsFromHeader(event) {
-  if (event.ctrlKey || tagStage.contains(event.target) || document.body.classList.contains("drawer-open")) return;
-  if (event.target.closest(".dropdown-panel")) return;
+const reducedScrollMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const WHEEL_EASE_MS = 150;
+const wheelSteps = [];
+let wheelFrame = 0;
+let wheelTarget = 0;
+let nativeWheelUntil = 0;
+
+function stopTagWheel() {
+  if (wheelFrame) window.cancelAnimationFrame(wheelFrame);
+  wheelFrame = 0;
+  wheelSteps.length = 0;
+}
+
+// WheelEvent has no device type. Leave fine deltas and the rest of their gesture native.
+function isSteppedWheel(event) {
+  const amount = Math.abs(event.deltaY);
+  const ticks = Math.abs(event.wheelDeltaY || 0) / 120;
+  const stepped = event.deltaMode === WheelEvent.DOM_DELTA_LINE ||
+    (event.deltaMode === WheelEvent.DOM_DELTA_PIXEL && amount >= 48 &&
+      (amount % 100 === 0 || amount % 120 === 0 || (ticks > 0 && Number.isInteger(ticks))));
+  if (event.deltaX || !stepped) {
+    nativeWheelUntil = event.timeStamp + 160;
+    return false;
+  }
+  return event.timeStamp >= nativeWheelUntil;
+}
+
+function advanceTagWheel(now) {
+  wheelFrame = 0;
+  if (document.body.classList.contains("drawer-open") || isPointerDragActive()) return stopTagWheel();
+
+  // Each notch accelerates from rest, peaks at 1/3 and glides to zero.
+  // Overlap active notches rather than restarting the previous one's easing.
+  let remaining = 0;
+  while (wheelSteps.length && now - wheelSteps[0].start >= WHEEL_EASE_MS) wheelSteps.shift();
+  for (const step of wheelSteps) {
+    const t = Math.max(0, now - step.start) / WHEEL_EASE_MS;
+    remaining += step.distance * (1 - t) ** 3 * (1 + 3 * t);
+  }
+  if (Math.abs(remaining) < 0.5 || reducedScrollMotion.matches) {
+    tagStage.scrollTop = wheelTarget;
+    return stopTagWheel();
+  }
+  tagStage.scrollTop = wheelTarget - remaining;
+  wheelFrame = window.requestAnimationFrame(advanceTagWheel);
+}
+
+function handleTagWheel(event) {
+  const overList = tagStage.contains(event.target);
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey ||
+      document.body.classList.contains("drawer-open") || isPointerDragActive()) {
+    stopTagWheel();
+    return;
+  }
   const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? tagStage.clientHeight : 1;
-  tagStage.scrollTop += event.deltaY * unit;
+  const delta = event.deltaY * unit;
+  if (!isSteppedWheel(event) || reducedScrollMotion.matches || (overList && !event.cancelable)) {
+    stopTagWheel();
+    if (!overList) tagStage.scrollTop += delta;
+    return;
+  }
+  if (overList) event.preventDefault();
+  const max = tagStage.scrollHeight - tagStage.clientHeight;
+  const current = tagStage.scrollTop;
+  if (!wheelFrame || (wheelTarget - current) * delta <= 0) {
+    stopTagWheel();
+    wheelTarget = current;
+  }
+  const next = Math.min(max, Math.max(0, wheelTarget + delta));
+  if (next === wheelTarget) return;
+  wheelSteps.push({ start: performance.now(), distance: next - wheelTarget });
+  wheelTarget = next;
+  if (!wheelFrame) wheelFrame = window.requestAnimationFrame(advanceTagWheel);
+}
+
+// The header is outside the scrollport. Never intercept the menus' own scroll.
+function scrollTagsFromHeader(event) {
+  if (!tagStage.contains(event.target) && !event.target.closest(".dropdown-panel")) handleTagWheel(event);
 }
 
 function scrollTagsFromKeyboard(event) {
@@ -576,7 +649,8 @@ function updateTagViewportFade() {
     if (rect.top <= fadeHiddenLine) {
       opacity = 0;
     } else if (rect.top < fadeStartLine) {
-      opacity = (rect.top - fadeHiddenLine) / fadeRange;
+      const t = (rect.top - fadeHiddenLine) / fadeRange;
+      opacity = t * t * (3 - 2 * t);
     }
 
     return { target, opacity };
